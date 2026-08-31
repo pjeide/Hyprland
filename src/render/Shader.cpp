@@ -132,6 +132,7 @@ void CShader::getUniformLocations() {
 
     // shader has #include "CM.glsl"
     m_uniformLocations[SHADER_SOURCE_TF]            = getUniform("sourceTF");
+    m_uniformLocations[SHADER_MIRROR_SOURCE_TF]     = getUniform("mirrorSourceTF");
     m_uniformLocations[SHADER_TARGET_TF]            = getUniform("targetTF");
     m_uniformLocations[SHADER_SRC_TF_RANGE]         = getUniform("srcTFRange");
     m_uniformLocations[SHADER_DST_TF_RANGE]         = getUniform("dstTFRange");

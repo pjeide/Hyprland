@@ -1956,6 +1956,9 @@ SCMSettings IHyprRenderer::getCMSettings(const NColorManagement::PImageDescripti
 
     auto       result = SCMSettings{
         .sourceTF        = srcTF,
+        // NOT srcTF: that may carry the render:cm_sdr_eotf override, which is a
+        // display preference and must not be baked into a screen capture.
+        .mirrorSourceTF  = imageDescription->value().transferFunction,
         .targetTF        = targetImageDescription->value().transferFunction,
         .srcTFRange      = {.min = imageDescription->value().getTFMinLuminance(needsSDRmod ? sdrMinLuminance : -1),
                             .max = imageDescription->value().getTFMaxLuminance(needsSDRmod ? sdrMaxLuminance : -1)},

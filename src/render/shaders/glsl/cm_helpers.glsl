@@ -200,6 +200,19 @@ vec4 fromLinearNit(vec4 color, int tf, vec2 range) {
     return color;
 }
 
+#if USE_MIRROR
+// The source's OWN declared transfer function. sourceTF may instead carry the
+// render:cm_sdr_eotf override, which is a display preference -- decoding the
+// mirror copy with that bakes the preference into every screenshot and screen
+// share. Only HDR-like transfer functions have no SDR range to round-trip
+// through and have to fall back to the default one.
+uniform int mirrorSourceTF;
+
+bool isHDRTransferFunction(int tf) {
+    return tf == CM_TRANSFER_FUNCTION_ST2084_PQ || tf == CM_TRANSFER_FUNCTION_HLG || tf == CM_TRANSFER_FUNCTION_EXT_LINEAR || tf == CM_TRANSFER_FUNCTION_LINEAR;
+}
+#endif
+
 #if USE_TONEMAP
 #include "tonemap.glsl"
 #endif
@@ -232,6 +245,9 @@ vec4
     float finalAlpha  = sourceAlpha * additionalAlpha;
 
     pixColor.rgb /= max(sourceAlpha, 0.001);
+#if USE_MIRROR
+    vec3 mirrorSrcRGB = pixColor.rgb; // before the display-side decode below
+#endif
     pixColor.rgb = toLinearRGB(pixColor.rgb, srcTF);
     
 #if USE_ICC
@@ -249,9 +265,22 @@ vec4
 #endif
 
 #if USE_MIRROR
-    // TODO HDR -> SDR tonemap
-    vec4 mirrorColor = fromLinearNit(pixColor, CM_TRANSFER_FUNCTION_SRGB,
-                                     srcTF == CM_TRANSFER_FUNCTION_GAMMA22 || srcTF == CM_TRANSFER_FUNCTION_SRGB ? srcTFRange : vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE));
+    // The mirror copy feeds screen capture, which wants the frame the way the
+    // CLIENT authored it, not the way this display was asked to reinterpret it.
+    // Decoding with the source's own curve and re-encoding to sRGB round-trips
+    // an sRGB client back to the exact bytes it handed us, whatever
+    // render:cm_sdr_eotf is set to. The primaries conversion is kept because the
+    // work buffer already targets sRGB primaries.
+    vec4 mirrorColor;
+    if (isHDRTransferFunction(mirrorSourceTF))
+        // TODO HDR -> SDR tonemap. No SDR range to round-trip through, so all we
+        // can do is scale against the default one and clip.
+        mirrorColor = fromLinearNit(pixColor, CM_TRANSFER_FUNCTION_SRGB, vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE));
+    else {
+        mirrorColor.rgb = fromLinearRGB(convertMatrix * toLinearRGB(mirrorSrcRGB, mirrorSourceTF), CM_TRANSFER_FUNCTION_SRGB);
+        mirrorColor.a   = finalAlpha;
+        mirrorColor.rgb *= finalAlpha;
+    }
 #endif
     pixColor = fromLinearNit(pixColor, dstTF, dstTFRange);
 #if USE_SDR_MOD

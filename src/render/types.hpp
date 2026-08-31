@@ -113,6 +113,9 @@ namespace Render {
 
     struct SCMSettings {
         NColorManagement::eTransferFunction  sourceTF = NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22;
+        // The source's OWN declared transfer function, never the render:cm_sdr_eotf
+        // override that sourceTF may carry. Only the screenshare mirror copy uses it.
+        NColorManagement::eTransferFunction  mirrorSourceTF = NColorManagement::CM_TRANSFER_FUNCTION_SRGB;
         NColorManagement::eTransferFunction  targetTF = NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22;
         STFRange                             srcTFRange;
         STFRange                             dstTFRange;

@@ -1148,6 +1148,7 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
                                      const NColorManagement::PImageDescription targetImageDescription, bool modifySDR, float sdrMinLuminance, int sdrMaxLuminance,
                                      const SCMSettings& settings) {
     shader->setUniformInt(SHADER_SOURCE_TF, settings.sourceTF);
+    shader->setUniformInt(SHADER_MIRROR_SOURCE_TF, settings.mirrorSourceTF);
     shader->setUniformInt(SHADER_TARGET_TF, settings.targetTF);
     shader->setUniformFloat2(SHADER_SRC_TF_RANGE, settings.srcTFRange.min, settings.srcTFRange.max);
     shader->setUniformFloat2(SHADER_DST_TF_RANGE, settings.dstTFRange.min, settings.dstTFRange.max);
@@ -2360,8 +2361,12 @@ void CHyprOpenGLImpl::renderRoundedShadow(const CBox& box, int round, float roun
     const bool needsCM = TF != CM_TRANSFER_FUNCTION_EXT_LINEAR;
     auto       shader  = useShader(getShaderVariant(SH_FRAG_SHADOW, (needsCM ? SH_FEAT_CM : 0) | globalFeatures()));
 
-    if (needsCM)
+    if (needsCM) {
         shader->setUniformInt(SHADER_SOURCE_TF, TF);
+        // Decorations are our own colours, already in the target's TF: no
+        // cm_sdr_eotf override is involved, so the mirror decodes the same way.
+        shader->setUniformInt(SHADER_MIRROR_SOURCE_TF, TF);
+    }
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
 
     CHyprColor color;
