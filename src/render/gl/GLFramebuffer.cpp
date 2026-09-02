@@ -5,6 +5,7 @@
 #include "../Framebuffer.hpp"
 #include <hyprgraphics/egl/Egl.hpp>
 #include <limits>
+#include "../../helpers/ShmAccessGuard.hpp"
 
 using namespace Hyprgraphics::Egl;
 using namespace Render::GL;
@@ -228,19 +229,41 @@ bool CGLFramebuffer::readPixels(CHLBufferReference buffer, uint32_t offsetX, uin
 
     // This could be optimized by using a pixel buffer object to make this async,
     // but really clients should just use a dma buffer anyways.
-    if (rowOffset == 0 && rowBytes == strideBytes) {
-        glReadPixels(offsetX, offsetY, readWidth, readHeight, glFormat, PFORMAT->glType, pixelData + sc<size_t>(offsetY) * strideBytes);
-    } else {
-        for (uint32_t i = 0; i < readHeight; ++i) {
-            const auto y = offsetY + i;
-            glReadPixels(offsetX, y, readWidth, 1, glFormat, PFORMAT->glType, pixelData + sc<size_t>(y) * strideBytes + rowOffset);
+    //
+    // The pool backing pixelData is a file the CLIENT owns and may truncate at
+    // any moment. Every bounds check above is against the buffer's DECLARED
+    // size, which says nothing about whether the file still has backing store,
+    // so these stores can land on unbacked pages and raise SIGBUS -- inside the
+    // GPU driver, killing the compositor. Guard them.
+    bool faulted = false;
+    {
+        auto* const     poolBase = pixelData - sc<size_t>(shm.offset);
+        CShmAccessGuard guard(poolBase, sc<size_t>(shm.offset) + bufLen, shm.fd);
+
+        if (rowOffset == 0 && rowBytes == strideBytes) {
+            glReadPixels(offsetX, offsetY, readWidth, readHeight, glFormat, PFORMAT->glType, pixelData + sc<size_t>(offsetY) * strideBytes);
+        } else {
+            for (uint32_t i = 0; i < readHeight; ++i) {
+                const auto y = offsetY + i;
+                glReadPixels(offsetX, y, readWidth, 1, glFormat, PFORMAT->glType, pixelData + sc<size_t>(y) * strideBytes + rowOffset);
+            }
         }
+
+        // glReadPixels with no PBO bound is synchronous, so the stores have all
+        // happened by here and the guard has seen anything it is going to see.
+        faulted = guard.faulted();
     }
 
     unbind();
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    if UNLIKELY (faulted) {
+        LOGM(Log::ERR, "Can't copy: client shrank its shm pool mid-read; absorbed SIGBUS and dropped the frame");
+        return false;
+    }
+
     return true;
 }
 
