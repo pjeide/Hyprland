@@ -220,6 +220,11 @@ namespace Screenshare {
         WP<CScreenshareSession> getManagedSession(wl_client* client, PHLMONITOR monitor, CBox captureBox);
         WP<CScreenshareSession> getManagedSession(wl_client* client, PHLWINDOW window);
 
+        // Stop every managed session `client` created. Nothing else ever stops them: a managed session
+        // lives until the output (or window) it captures goes away, so a client that binds, captures
+        // and exits would otherwise leave its sessions behind for the life of the compositor.
+        void                    stopManagedSessions(wl_client* client);
+
         UP<CCursorshareSession> newCursorSession(wl_client* client, WP<CWLPointerResource> pointer);
 
         void                    onOutputCommit(PHLMONITOR monitor);
@@ -240,6 +245,8 @@ namespace Screenshare {
         };
 
         std::vector<UP<SManagedSession>> m_managedSessions;
+        bool                             m_managedCompactionPending = false;
+        void                             scheduleManagedCompaction();
         WP<CScreenshareSession>          getManagedSession(eScreenshareType type, wl_client* client, PHLMONITOR monitor, PHLWINDOW window, CBox captureBox);
 
         friend class CScreenshareSession;

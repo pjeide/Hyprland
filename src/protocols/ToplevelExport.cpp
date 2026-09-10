@@ -182,6 +182,8 @@ void CToplevelExportProtocol::bindManager(wl_client* client, void* data, uint32_
 
 void CToplevelExportProtocol::destroyResource(CToplevelExportClient* client) {
     std::erase_if(m_frames, [&](const auto& other) { return other->m_client.get() == client; });
+    if (client && client->m_savedClient)
+        Screenshare::mgr()->stopManagedSessions(client->m_savedClient); // or they outlive the client until the window unmaps
     std::erase_if(m_clients, [&](const auto& other) { return other.get() == client; });
 }
 

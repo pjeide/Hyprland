@@ -4,6 +4,7 @@
 #include "../../desktop/view/Window.hpp"
 #include "../../protocols/core/Seat.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 
 using namespace Screenshare;
 
@@ -112,14 +113,24 @@ WP<CScreenshareSession> CScreenshareManager::getManagedSession(eScreenshareType 
     if (type == SHARE_NONE)
         return {};
 
+    // A region session keeps its box scaled to the output's pixel grid (CScreenshareSession::init), so
+    // look it up through the same transform. Comparing the raw logical box never matched on a scaled
+    // output: every capture_output_region request made a fresh session, which then lived until the
+    // output disconnected -- a 30 fps recorder left hundreds of thousands behind in an afternoon.
+    CBox wantedBox = captureBox;
+    if (type == SHARE_REGION && monitor)
+        wantedBox.scale(monitor->m_scale).round();
+
     auto it = std::ranges::find_if(m_managedSessions, [&](const auto& session) {
+        if (!session || !session->m_session || session->m_session->m_stopped)
+            return false;
         if (session->m_session->m_client != client || session->m_session->m_type != type)
             return false;
 
         switch (type) {
             case SHARE_MONITOR: return session->m_session->m_monitor == monitor;
             case SHARE_WINDOW: return session->m_session->m_window == window;
-            case SHARE_REGION: return session->m_session->m_monitor == monitor && session->m_session->m_captureBox == captureBox;
+            case SHARE_REGION: return session->m_session->m_monitor == monitor && session->m_session->m_captureBox == wantedBox;
             case SHARE_NONE:
             default: return false;
         }
@@ -143,16 +154,41 @@ WP<CScreenshareSession> CScreenshareManager::getManagedSession(eScreenshareType 
         it = m_managedSessions.emplace(m_managedSessions.end(), makeUnique<SManagedSession>(std::move(session)));
 
         auto& managed            = *it;
-        managed->stoppedListener = managed->m_session->m_events.stopped.listen([managed = WP<SManagedSession>(managed)]() {
-            if (!managed)
-                return;
-
-            const auto& session = managed->m_session;
-            std::erase_if(Screenshare::mgr()->m_managedSessions, [&session](const auto& s) { return s && s->m_session.get() == session.get(); });
+        managed->stoppedListener = managed->m_session->m_events.stopped.listen([]() {
+            // Release stopped sessions in one pass, later. An output disconnect stops every session
+            // bound to it, and erasing inside each stop made that walk quadratic in the number of
+            // sessions: the compositor sat in this listener for minutes with a long-running capture.
+            if (Screenshare::mgr())
+                Screenshare::mgr()->scheduleManagedCompaction();
         });
     }
 
     return (*it)->m_session;
+}
+
+void CScreenshareManager::stopManagedSessions(wl_client* client) {
+    if (!client)
+        return;
+
+    for (const auto& managed : m_managedSessions) {
+        if (managed && managed->m_session && managed->m_session->m_client == client)
+            managed->m_session->stop(); // only schedules the erase, so iterating here is safe
+    }
+}
+
+void CScreenshareManager::scheduleManagedCompaction() {
+    if (m_managedCompactionPending || !g_pEventLoopManager)
+        return;
+
+    m_managedCompactionPending = true;
+    g_pEventLoopManager->doLater([]() {
+        const auto& MGR = Screenshare::mgr();
+        if (!MGR)
+            return;
+
+        MGR->m_managedCompactionPending = false;
+        std::erase_if(MGR->m_managedSessions, [](const auto& s) { return !s || !s->m_session || s->m_session->m_stopped; });
+    });
 }
 
 bool CScreenshareManager::isOutputBeingSSd(PHLMONITOR monitor) {
